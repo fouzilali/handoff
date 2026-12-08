@@ -1,0 +1,101 @@
+name: ci
+
+# The checks of the client's public repository: formatting, clippy and the
+# tests of what this tree holds, the tests of the npm wrapper, and the tests
+# of install.sh.
+#
+# This tree is written from the repository where the client is developed
+# together with its hub. The tests that need a hub, and the ones that read
+# the specification, run there. So the tests here are not all the tests of
+# the client: they are the ones that stand without a hub.
+#
+# Every action is named by its full commit, with the tag beside it as a
+# comment. A tag can be moved to other content, and a commit cannot. To take
+# a newer release, look up the commit its tag names and write both.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # A debug build of every test binary with debug information fills the
+  # runner's disk. The tests do not need it.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  checks:
+    name: fmt, clippy, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+      # libsignal's build script compiles its protobuf files with protoc.
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - name: Show toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (v2.9.3)
+      - run: cargo fmt --all --check
+      # `--locked`: the lockfile in this tree is the one a release is built
+      # with, and nothing here may ask for another.
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Every test binary runs, also after one has failed, so one run shows
+      # everything that fails on this platform.
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  # The tests of the npm wrapper. They need Node and nothing of the Rust
+  # build. The package asks for Node 22 or later (`engines` in
+  # npm/package.json), so they run on the oldest Node it accepts and on the
+  # newest LTS release.
+  npm:
+    name: npm wrapper tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "lts/*"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7 (v7.1.0)
+        with:
+          node-version: ${{ matrix.node }}
+      - name: node --test
+        working-directory: npm
+        run: |
+          node --version
+          npm --version
+          node --test
+
+  # The tests of install.sh. They need python3, curl and openssl, which the
+  # runner image has, and nothing of the Rust build. On Ubuntu /bin/sh is
+  # dash, so the script runs under dash and under bash, which is what
+  # /bin/sh is on macOS. A test that is skipped here, such as the ones over
+  # https when openssl is missing, fails the job: on this runner every test
+  # can run.
+  install-script:
+    name: install.sh tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+      - name: sh tests/install/run.sh
+        run: |
+          set -euo pipefail
+          sh tests/install/run.sh /bin/sh bash 2>&1 | tee install-tests.log
+          if grep -q 'skipped' install-tests.log; then
+            echo "::error::a test of install.sh was skipped on this runner"
+            exit 1
+          fi

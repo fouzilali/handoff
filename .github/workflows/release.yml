@@ -1,0 +1,1332 @@
+name: release
+
+# Stage 6 of section 12: the release builds of the client for the four
+# platforms of section 9 (Install), their checksums, and the dependency audit
+# of section 11, requirement 12.
+#
+# The four are macOS on Apple silicon and Intel, and Linux on x86-64 and
+# ARM64. Windows is not supported in v1 (sections 9 and 13): no release holds
+# a Windows binary, so nothing here builds, checks or lists one. The client
+# still compiles on Windows.
+#
+# Where it releases (section 13, decided on 7 December 2026): in the
+# client's public repository, RELEASE_REPOSITORY below, and nowhere else. A
+# release's binaries are built from the tree that is published there, so the
+# published source is what they are made of. That tree is written from the
+# repository the client is developed in, and this file is the same in both.
+# In any other repository it only tries the builds: a tag there is refused
+# at the gate, and no draft is made.
+#
+# What it does:
+#   - It builds the `handoff` binary for each target, with `--locked` and the
+#     toolchain that rust-toolchain.toml pins, on a runner of that platform.
+#   - It checks each binary on the runner that built it: it runs it, has it
+#     call libsodium, start a TLS connection and open its store, and proves
+#     that the Linux ones are static.
+#   - It names each file `handoff-<target triple>` and writes one
+#     `SHA256SUMS` over them in the format of `sha256sum`.
+#   - It uploads the binaries and the checksums as workflow artifacts.
+#   - It fills both installers, install.sh and the npm package, with those
+#     checksums and the one address of RELEASE_BASE_URL below, tries them
+#     against a server on its own runner, and keeps them as the artifact
+#     `installers` for the owner to publish.
+#   - It runs `cargo audit` before anything is built. A release whose audit
+#     is not clean stops there, before a macOS runner starts.
+#   - Its gate refuses, before anything is built, a run that fills the
+#     installers when the npm package's version is not the workspace's,
+#     when the npm wrapper would refuse RELEASE_BASE_URL, or when install.sh
+#     lacks one of the five lines a release fills in.
+#   - On a version tag it runs fmt, clippy and the tests of this tree before
+#     anything is built, so a draft is only ever made from a commit that
+#     passes them.
+#   - On a version tag it attaches the files to a DRAFT GitHub release.
+#
+# What it never does: publish. A draft stays a draft until the owner publishes
+# it, and nothing goes to npm or to crates.io. It reads no secret except the
+# GITHUB_TOKEN that GitHub provides, and only the last job may write with it.
+#
+# What a release is built with:
+#   - Fixed: the Rust toolchain, by rust-toolchain.toml, and every crate, by
+#     Cargo.lock and `--locked`.
+#   - Not fixed, and so written down: the runner image, the C compiler on it
+#     and protoc. Each build job records them, and on a tag the record is in
+#     the notes of the draft release.
+#   - Fixed too: every action, which is named by its full commit with the
+#     tag beside it as a comment (section 12). A tag can be moved to other
+#     content, and a commit cannot. To take a newer release of an action,
+#     look up the commit its tag names and write both.
+#
+# When it runs:
+#   - On a tag `v*`, in RELEASE_REPOSITORY. The tag must be `v` followed by
+#     the workspace version.
+#   - By hand (workflow_dispatch).
+#   - On a pull request whose last commit message holds "[release-build]",
+#     so that it can be tried without a tag.
+#
+# A private repository pays ten times the minutes on macOS. To try one group
+# of targets, add "[only-linux]" or "[only-macos]" to that commit message, or
+# choose the group when starting the workflow by hand. A tag always builds
+# all four.
+#
+# Before the first tag, try every target on a pull request, the cheaper
+# group first: "[release-build] [only-linux]", then "[only-macos]", and last
+# "[release-build]" alone, which builds all four and so is the one that also
+# fills and tries the installers. Each build job writes into the run's
+# summary how long it took: set `minutes` in the gate's table from that.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Build only this group of targets
+        type: choice
+        default: all
+        options: [all, linux, macos]
+
+# Read-only for every job. The last job alone asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # A new commit replaces the trial build of a pull request. A release build
+  # is never cancelled half way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# bash on every runner, started the same way, so that one script serves
+# every platform. The scripts keep to what bash 3.2 knows, which is what
+# macOS has.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # THE ONE PLACE a release's files are downloaded from (section 9, Install).
+  # The release fills both installers with it: `download_base` in
+  # npm/release.json and RELEASE_BASE_URL in install.sh. The four binaries
+  # and SHA256SUMS of a release must be served directly under it.
+  #
+  # It starts with https://, ends without a slash, and holds `{version}`,
+  # which stands for the workspace version. So every release has a place of
+  # its own, and the npm package of an older release still finds the
+  # binaries its checksums are for.
+  #
+  # The files are served by the GitHub release that this workflow drafts in
+  # RELEASE_REPOSITORY (section 13, decided on 7 December 2026). That
+  # repository is public: a file of a private repository cannot be
+  # downloaded without a token. Neither can a file of a draft, so the
+  # installers of a release work once the owner has published its draft.
+  # Were this empty, a tag would stop at the gate and nothing would be built
+  # for it.
+  RELEASE_BASE_URL: "https://github.com/fouzilali/handoff/releases/download/v{version}"
+  # THE ONE REPOSITORY a release is built and drafted in: the client's public
+  # one, whose releases the address above names. The gate refuses a tag in
+  # any other, and the job that drafts runs in no other.
+  RELEASE_REPOSITORY: fouzilali/handoff
+  CARGO_TERM_COLOR: always
+  # Section 9: the Linux binaries are static musl binaries. That is what
+  # these targets build by default. It is said here so that it stays so.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
+  # The C compiler for the musl targets: the one of Ubuntu's musl-tools. It
+  # compiles the bundled libsodium, AWS-LC and SQLite against musl.
+  CC_x86_64_unknown_linux_musl: musl-gcc
+  CC_aarch64_unknown_linux_musl: musl-gcc
+  # AWS-LC is built from the source its crate carries. It never links one it
+  # finds on the runner.
+  AWS_LC_SYS_USE_SYSTEM: "0"
+
+jobs:
+  # Decides whether this run builds anything, and what. The jobs that cost
+  # minutes all wait for it.
+  gate:
+    name: release gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+      release: ${{ steps.look.outputs.release }}
+      all: ${{ steps.look.outputs.all }}
+      sha: ${{ steps.look.outputs.sha }}
+      version: ${{ steps.look.outputs.version }}
+      matrix: ${{ steps.look.outputs.matrix }}
+      files: ${{ steps.look.outputs.files }}
+      base: ${{ steps.look.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: look
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          ONLY: ${{ inputs.only }}
+          # What a trial fills the installers with while RELEASE_BASE_URL is
+          # empty. No host has a name that ends in .invalid, so an installer
+          # filled with it can never download anything.
+          TRIAL_BASE_URL: https://release-base-url-is-not-set.invalid/v{version}
+          # The four targets of section 9, and the runner that builds each
+          # one natively. Nothing is cross-compiled to another processor, so
+          # every binary can be run where it was built. There is no Windows
+          # target: no release holds a Windows binary in v1 (section 13).
+          #
+          # `minutes` is the time limit of the target's build job. A job that
+          # hangs is cut off there, and on macOS every minute is billed as
+          # ten. The limit is about three times what the job took in the
+          # trial runs of 27 November 2026: about 5, 14, 8 and 6 minutes, in
+          # the order of the table. Each build job writes what it took into
+          # the run's summary. Set these again when that changes.
+          TARGETS: |
+            [
+              {"group": "macos", "target": "aarch64-apple-darwin",       "runner": "macos-15",         "minutes": 20},
+              {"group": "macos", "target": "x86_64-apple-darwin",        "runner": "macos-15-intel",   "minutes": 45},
+              {"group": "linux", "target": "x86_64-unknown-linux-musl",  "runner": "ubuntu-24.04",     "minutes": 25},
+              {"group": "linux", "target": "aarch64-unknown-linux-musl", "runner": "ubuntu-24.04-arm", "minutes": 20}
+            ]
+        run: |
+          set -euo pipefail
+
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml)"
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml names no version under [workspace.package]"
+            exit 1
+          fi
+
+          run=false
+          release=false
+          only=all
+          case "$EVENT_NAME" in
+            push)
+              # Only tags reach this workflow by a push.
+              if [ "$REF_TYPE" != tag ]; then
+                echo "::error::a push that is not a tag started the release workflow"
+                exit 1
+              fi
+              if [ "$REF_NAME" != "v$version" ]; then
+                echo "::error::the tag is $REF_NAME, and the workspace version is $version: the tag must be v$version"
+                exit 1
+              fi
+              # A release is built from the tree that is published, in the
+              # repository that publishes it (section 13).
+              if [ "$REPOSITORY" != "$RELEASE_REPOSITORY" ]; then
+                echo "::error::a release is built and drafted in $RELEASE_REPOSITORY only. This repository is $REPOSITORY: the tag $REF_NAME builds nothing here, and it does not belong here."
+                exit 1
+              fi
+              run=true
+              release=true
+              ;;
+            workflow_dispatch)
+              run=true
+              only="${ONLY:-all}"
+              ;;
+            pull_request)
+              message="$(git log -1 --format=%B)"
+              if grep -qF '[release-build]' <<<"$message"; then
+                run=true
+                for group in linux macos; do
+                  if grep -qF "[only-$group]" <<<"$message"; then
+                    only="$group"
+                  fi
+                done
+              fi
+              ;;
+            *)
+              echo "::error::the release workflow does not know the event $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          case "$only" in
+            all | linux | macos) ;;
+            *)
+              echo "::error::unknown group of targets: $only"
+              exit 1
+              ;;
+          esac
+
+          matrix="$(jq -c --arg only "$only" '[.[] | select($only == "all" or .group == $only)]' <<<"$TARGETS")"
+          files="$(jq -r '[.[] | "handoff-" + .target] | sort | join(" ")' <<<"$matrix")"
+          if [ -z "$files" ]; then
+            echo "::error::no target is left to build"
+            exit 1
+          fi
+
+          # The installers hold a checksum for each of the four files, so
+          # they are filled only by a run that builds all four.
+          all=false
+          if [ "$run" = true ] && [ "$only" = all ]; then
+            all=true
+          fi
+
+          # The one place this release's files are downloaded from: see
+          # RELEASE_BASE_URL at the top of this file. A mistake in it stops
+          # the run here, before anything is built.
+          place="${RELEASE_BASE_URL:-}"
+          if [ -z "$place" ]; then
+            if [ "$release" = true ]; then
+              echo "::error::RELEASE_BASE_URL in .github/workflows/release.yml is empty. It names where a release's files are downloaded from, and both installers are filled with it. Nothing is built for a tag until it is set."
+              exit 1
+            fi
+            place="$TRIAL_BASE_URL"
+          fi
+          case "$place" in
+            https://[!/]*) ;;
+            *)
+              echo "::error::RELEASE_BASE_URL must start with https:// and a host: both installers download over https only"
+              exit 1
+              ;;
+          esac
+          case "$place" in
+            *'{version}'*) ;;
+            *)
+              echo "::error::RELEASE_BASE_URL must hold {version}, so that every release has a place of its own"
+              exit 1
+              ;;
+          esac
+          base="${place//\{version\}/$version}"
+          # The characters install.sh takes in its address, and no slash at
+          # the end: both installers put a slash and a file's name after it.
+          case "$base" in
+            *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/:%+-]* | */)
+              echo "::error::RELEASE_BASE_URL gives the address '$base'. An address has only letters, digits and . _ ~ / : % + - in it, so no user, query or fragment, and it does not end with a slash."
+              exit 1
+              ;;
+          esac
+
+          # A run that fills the installers is refused here, before any
+          # build, for what the job "fill the installers" would refuse only
+          # after all four builds (section 9, Install). Each check below is
+          # made there again, on what was built.
+          if [ "$all" = true ]; then
+            # The npm package's version is the workspace version.
+            packaged="$(jq -r .version npm/package.json)"
+            if [ "$packaged" != "$version" ]; then
+              echo "::error::npm/package.json is version $packaged, and the workspace version is $version: the two must be the same"
+              exit 1
+            fi
+
+            # The address is one the npm wrapper accepts. fill-release.js
+            # reads it as the wrapper does, so it fills a copy of the
+            # package, with stand-in checksums for the four files.
+            dry="$(mktemp -d)"
+            cp -R npm "$dry/npm"
+            for file in $files; do
+              printf '%s  %s\n' 0000000000000000000000000000000000000000000000000000000000000000 "$file"
+            done > "$dry/SHA256SUMS"
+            if ! node "$dry/npm/scripts/fill-release.js" --download-base "$base" --checksums "$dry/SHA256SUMS" > /dev/null \
+              || ! node "$dry/npm/scripts/fill-release.js" --check > /dev/null; then
+              echo "::error::RELEASE_BASE_URL gives the address '$base', and the npm wrapper refuses it as the place to download from"
+              exit 1
+            fi
+            rm -rf "$dry"
+
+            # install.sh has each of the five lines the release fills in
+            # exactly once, empty, and no other line of that form.
+            for name in RELEASE_BASE_URL SHA256_AARCH64_APPLE_DARWIN SHA256_X86_64_APPLE_DARWIN \
+              SHA256_X86_64_UNKNOWN_LINUX_MUSL SHA256_AARCH64_UNKNOWN_LINUX_MUSL; do
+              count="$(grep -c -x -F -e "    $name=''" install.sh || true)"
+              if [ "$count" != 1 ]; then
+                echo "::error::install.sh has $count lines that read $name='', and the release fills in exactly one"
+                exit 1
+              fi
+            done
+            count="$(grep -c -E "^    [A-Z0-9_]+=''\$" install.sh || true)"
+            if [ "$count" != 5 ]; then
+              echo "::error::install.sh has $count empty lines of the form NAME='', and the release fills in exactly five"
+              exit 1
+            fi
+          fi
+
+          {
+            echo "run=$run"
+            echo "release=$release"
+            echo "all=$all"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "version=$version"
+            echo "matrix=$matrix"
+            echo "files=$files"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$run" = true ]; then
+            echo "Building handoff $version: $files"
+            if [ "$all" = true ]; then
+              echo "The installers are filled with $base"
+            fi
+          else
+            echo "Nothing to build: the last commit message does not hold [release-build]."
+          fi
+
+  # Section 11, requirement 12: the lockfile is committed, and `cargo audit`
+  # is clean at release. Clean means no vulnerability, no yanked version, and
+  # no warning other than those docs/dependencies.md lists by advisory id,
+  # each with the reason it may stand. A warning that is not on that list
+  # stops the release.
+  #
+  # The builds wait for this job. On a tag, an audit that is not clean fails
+  # it, so nothing is built and no macOS runner starts. On a trial (a pull
+  # request or a run by hand) it says so in a warning and the builds go on:
+  # a trial is there to try the builds, and it releases nothing.
+  #
+  # The warnings that may stand are named in one place, .cargo/audit.toml,
+  # which cargo-audit reads by itself in the root of the repository. So this
+  # job and a person who types `cargo audit` there get the same answer. The
+  # command below names no advisory and never takes `--ignore`. It does say
+  # `--deny warnings`, as that file does: an audit that did not read the
+  # file then refuses every warning, and can let nothing through.
+  #
+  # Each id in that file has a row with its reason in docs/dependencies.md,
+  # and each row there has its id in the file. Where the client is
+  # developed, a test whose name starts `req_12_` fails otherwise, and the
+  # tree that is published is written with the two already the same.
+  audit:
+    name: cargo audit
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - name: The lockfile is committed
+        run: git ls-files --error-unmatch Cargo.lock
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
+      # The newest cargo-audit, on purpose: an audit is of the day it runs,
+      # with that day's advisories. Its version is in the log.
+      - name: Install cargo-audit
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-audit
+          cargo audit --version
+      - name: Audit the dependencies
+        env:
+          RELEASE: ${{ needs.gate.outputs.release }}
+        run: |
+          set -euo pipefail
+          # The audit must be the one that read the list of this commit.
+          if [ ! -s .cargo/audit.toml ]; then
+            echo "::error::.cargo/audit.toml is missing or empty. It names the warnings that may stand (section 11, requirement 12)."
+            exit 1
+          fi
+          if cargo audit --deny warnings; then
+            echo "cargo audit is clean: no vulnerability, no yanked version, and no warning other than those .cargo/audit.toml names."
+            exit 0
+          fi
+          if [ "$RELEASE" = true ]; then
+            echo "::error::cargo audit is not clean (section 11, requirement 12). Nothing is built, and no draft release is made."
+            exit 1
+          fi
+          echo "::warning::cargo audit is not clean. This run is a trial, so the builds go on. A tag on this commit stops here, before any build starts."
+          {
+            echo "### cargo audit is not clean"
+            echo
+            echo "This run is a trial, so the builds went on. A tag on this commit stops at this job: nothing is built and no draft release is made (section 11, requirement 12). The log of this job names each advisory."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # A draft release is made only from a commit on which the three checks
+  # every change must pass do pass: fmt, clippy and the tests. A tag can be
+  # put on any commit, also one that no pull request ever checked, so on a
+  # tag this workflow runs them itself, and the builds wait for them.
+  #
+  # They are the checks of the tree that is released: the client, with no
+  # hub in it. The tests that need a hub ran where the client is developed,
+  # on the commit this tree was written from.
+  #
+  # On a trial every step here is passed over: its pull request has the ci
+  # workflow for the same three commands. The job still runs and passes, so
+  # that the builds, which need it, are not skipped with it.
+  checks:
+    name: fmt, clippy, test
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RELEASE: ${{ needs.gate.outputs.release }}
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: A trial checks nothing here
+        if: env.RELEASE != 'true'
+        run: echo "This run is a trial and releases nothing. The ci workflow runs fmt, clippy and the tests on a pull request."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        if: env.RELEASE == 'true'
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      # libsignal's build script compiles its protobuf files with protoc.
+      - name: Install protoc
+        if: env.RELEASE == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain,
+      # with the rustfmt and clippy that file names.
+      - name: Install the pinned toolchain
+        if: env.RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          rustup toolchain install --profile minimal --no-self-update
+          cargo fmt --version
+          cargo clippy --version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7 (v7.1.0)
+        if: env.RELEASE == 'true'
+        with:
+          node-version: "22"
+      # `--locked`: a release is checked with the lockfile it is built with.
+      - name: cargo fmt
+        if: env.RELEASE == 'true'
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        if: env.RELEASE == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        if: env.RELEASE == 'true'
+        run: cargo test --workspace --locked
+      - name: npm wrapper tests
+        if: env.RELEASE == 'true'
+        working-directory: npm
+        run: |
+          node --version
+          npm --version
+          node --test
+      - name: install.sh tests
+        if: env.RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          sh tests/install/run.sh /bin/sh bash 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
+          if grep -q 'skipped' "$RUNNER_TEMP/install-tests.log"; then
+            echo "::error::a test of install.sh was skipped on this runner"
+            exit 1
+          fi
+
+  build:
+    name: build ${{ matrix.target }}
+    # A release is built only after its audit and its checks passed.
+    needs: [gate, audit, checks]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    # Each target has its own limit: see `minutes` in the gate's table.
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      # One platform that fails does not hide what the others would say.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.gate.outputs.matrix) }}
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - name: Note when the job started
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      # libsodium-sys-stable builds libsodium from the source it carries and
+      # links it statically, unless one of these is set. A release build must
+      # not set them.
+      - name: Refuse a libsodium that is not the bundled one
+        run: |
+          if [ -n "${SODIUM_LIB_DIR+set}" ] || [ -n "${SODIUM_SHARED+set}" ] || [ -n "${SODIUM_USE_PKG_CONFIG+set}" ]; then
+            echo "::error::SODIUM_LIB_DIR, SODIUM_SHARED or SODIUM_USE_PKG_CONFIG is set: a release links only the bundled libsodium"
+            exit 1
+          fi
+
+      # libsignal's build script compiles its protobuf files with protoc.
+      # musl-tools brings musl-gcc, the C compiler for the musl targets.
+      # binutils and file are what the static check below reads the binary
+      # with.
+      - name: Install protoc and the musl C compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools protobuf-compiler binutils file
+      - name: Install protoc
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - name: Install the pinned toolchain and the target
+        run: |
+          set -euo pipefail
+          if ! command -v rustup > /dev/null 2>&1; then
+            # Every image is documented to carry rustup. This is for one that
+            # does not.
+            curl --proto '=https' --tlsv1.2 --retry 3 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install --profile minimal --no-self-update
+          rustup target add "$TARGET"
+          rustup show active-toolchain
+          rustc --version --verbose
+          cargo --version
+          protoc --version
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          started="$(date +%s)"
+          cargo build --release --locked -p handoff-cli --bin handoff --target "$TARGET"
+          echo "BUILD_SECONDS=$(($(date +%s) - started))" >> "$GITHUB_ENV"
+
+      # The runner has the processor and the system of the target, so the
+      # binary runs here. It is given a folder of its own, never a real
+      # ~/.handoff.
+      - name: Run the binary
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/handoff"
+          export HANDOFF_HOME="$RUNNER_TEMP/handoff-home"
+          said="$("$bin" --version)"
+          echo "$said"
+          if [ "$said" != "handoff $VERSION" ]; then
+            echo "::error::$TARGET: --version says '$said', not 'handoff $VERSION'"
+            exit 1
+          fi
+          "$bin" --help > /dev/null
+
+      # `--version` and `--help` are answered by the argument parser, before
+      # any of the C libraries inside the binary is called. The three that
+      # matter are libsodium, the TLS library (AWS-LC, which on the musl
+      # targets is built to take its random bytes from getentropy) and
+      # SQLite. So the binary is made to use each of them here, on the
+      # platform it was built for:
+      #
+      #   1. `handoff doctor`, with HANDOFF_HUB naming an https address on
+      #      this runner where a listener takes the first bytes of each
+      #      connection and hangs up. doctor makes a random id with
+      #      libsodium and asks the hub for it, so the listener sees the
+      #      start of a TLS connection, which AWS-LC made.
+      #   2. `handoff init`, at a terminal and with the same address. init
+      #      makes the storage key and the device's keys and opens the
+      #      store before it asks the hub for anything. Then the hub does
+      #      not answer and init stops, with status 1 and no account.
+      #
+      # Nothing leaves the runner, and the folders are the job's own.
+      - name: Have it call libsodium, start a TLS connection and open a store
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/handoff"
+          # Short names: the path of the socket in a handoff folder has a
+          # limit (section 9, Daemon).
+          work="$RUNNER_TEMP/h"
+          rm -rf "$work"
+          mkdir -p "$work"
+
+          # Listens on 127.0.0.1, writes its port into a file, and for each
+          # connection writes down the first three bytes and hangs up.
+          cat > "$work/listen.py" <<'PY'
+          import os
+          import socket
+          import sys
+          import time
+
+          # listen.py <file for the port> <file for what was seen> <seconds>
+          port_file, seen_file, seconds = sys.argv[1], sys.argv[2], float(sys.argv[3])
+          server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+          server.bind(("127.0.0.1", 0))
+          server.listen(16)
+          with open(port_file + ".part", "w") as out:
+              out.write(str(server.getsockname()[1]))
+          os.replace(port_file + ".part", port_file)
+          server.settimeout(0.5)
+          end = time.time() + seconds
+          while time.time() < end:
+              try:
+                  peer, _ = server.accept()
+              except socket.timeout:
+                  continue
+              peer.settimeout(5)
+              try:
+                  first = peer.recv(3)
+              except OSError:
+                  first = b""
+              with open(seen_file, "a") as out:
+                  out.write(first.hex() + "\n")
+              peer.close()
+          PY
+
+          # Gives a command a pseudo-terminal: `handoff init` runs only at
+          # a terminal (section 9). What the command prints is passed on,
+          # and each <prompt>=<answer> is typed when its prompt shows. The
+          # exit status is the command's, or 124 when it took too long.
+          cat > "$work/terminal.py" <<'PY'
+          import os
+          import pty
+          import select
+          import sys
+          import time
+
+          # terminal.py <seconds> [<prompt>=<answer> ...] -- <command> ...
+          seconds = float(sys.argv[1])
+          split = sys.argv.index("--")
+          answers = [pair.split("=", 1) for pair in sys.argv[2:split]]
+          command = sys.argv[split + 1:]
+
+          child, terminal = pty.fork()
+          if child == 0:
+              os.execvp(command[0], command)
+          end = time.time() + seconds
+          shown = b""
+          status = None
+          while True:
+              if status is None:
+                  done, code = os.waitpid(child, os.WNOHANG)
+                  if done:
+                      status = os.waitstatus_to_exitcode(code)
+              readable, _, _ = select.select([terminal], [], [], 0.2)
+              data = b""
+              if readable:
+                  try:
+                      data = os.read(terminal, 4096)
+                  except OSError:
+                      data = b""
+              if data:
+                  sys.stdout.buffer.write(data)
+                  sys.stdout.buffer.flush()
+                  shown += data
+                  if answers and answers[0][0].encode() in shown:
+                      os.write(terminal, answers.pop(0)[1].encode() + b"\n")
+                      shown = b""
+              elif status is not None:
+                  break
+              if time.time() > end:
+                  os.kill(child, 9)
+                  sys.exit(124)
+          sys.exit(status if status >= 0 else 128 - status)
+          PY
+
+          python3 "$work/listen.py" "$work/port" "$work/seen" 240 > "$work/listen.log" 2>&1 &
+          listener=$!
+          trap 'kill "$listener" 2> /dev/null || true' EXIT
+          tries=0
+          while [ ! -s "$work/port" ] && [ "$tries" -lt 300 ]; do
+            sleep 0.1
+            tries=$((tries + 1))
+          done
+          if [ ! -s "$work/port" ]; then
+            cat "$work/listen.log"
+            echo "::error::$TARGET: the listener on 127.0.0.1 did not start"
+            exit 1
+          fi
+          HANDOFF_HUB="https://127.0.0.1:$(cat "$work/port")"
+          export HANDOFF_HUB
+
+          # 1. libsodium and the TLS library.
+          status=0
+          HANDOFF_HOME="$work/d" "$bin" doctor > "$work/doctor.txt" 2>&1 || status=$?
+          cat "$work/doctor.txt"
+          if [ "$status" -ne 1 ] \
+            || ! grep -q '^FAIL setup: ' "$work/doctor.txt" \
+            || ! grep -q '^FAIL hub: ' "$work/doctor.txt"; then
+            echo "::error::$TARGET: handoff doctor ended with status $status. With no set-up and no hub it ends with status 1 and says FAIL for both."
+            exit 1
+          fi
+          # 16 03: a TLS record that holds a handshake message.
+          if ! grep -q '^1603' "$work/seen" 2> /dev/null; then
+            echo "::error::$TARGET: handoff doctor did not start a TLS connection to the hub it was given"
+            exit 1
+          fi
+          echo "doctor asked $HANDOFF_HUB over TLS for an id that libsodium made."
+
+          # 2. The store.
+          status=0
+          HANDOFF_HOME="$work/i" python3 "$work/terminal.py" 120 -- \
+            "$bin" init --handle release-check --device-name runner > "$work/init.log" 2>&1 || status=$?
+          # A terminal ends each line with a carriage return and a line feed.
+          tr -d '\r' < "$work/init.log"
+          if [ ! -s "$work/i/store.db" ] || [ ! -s "$work/i/device.key" ]; then
+            echo "::error::$TARGET: handoff init, at a terminal, made no storage key and opened no store (status $status)"
+            exit 1
+          fi
+          if [ "$status" -ne 1 ] || [ -e "$work/i/config.json" ]; then
+            echo "::error::$TARGET: handoff init ended with status $status. With no hub it ends with status 1 and sets nothing up."
+            exit 1
+          fi
+          echo "init made a storage key and opened a store, and stopped when no hub answered."
+
+      # Section 9: static musl binaries. A static binary asks for no program
+      # interpreter and needs no shared library.
+      - name: Prove the Linux binary is static
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/handoff"
+          file "$bin"
+          segments="$(readelf --program-headers --wide "$bin")"
+          dynamic="$(readelf --dynamic --wide "$bin")"
+          if grep -q 'INTERP' <<<"$segments"; then
+            echo "::error::$TARGET: the binary asks for a program interpreter, so it is not static"
+            exit 1
+          fi
+          if grep -q 'NEEDED' <<<"$dynamic"; then
+            echo "::error::$TARGET: the binary needs a shared library, so it is not static"
+            exit 1
+          fi
+          echo "Static: no program interpreter, and no shared library is needed."
+
+      # The binary is for the processor its name says, and it loads nothing
+      # that is not part of macOS: libsodium is inside it.
+      - name: Check what the macOS binary is and loads
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/handoff"
+          case "$TARGET" in
+            aarch64-*) want=arm64 ;;
+            x86_64-*) want=x86_64 ;;
+            *) want=unknown ;;
+          esac
+          have="$(lipo -archs "$bin")"
+          if [ "$have" != "$want" ]; then
+            echo "::error::$TARGET: the binary is for $have, not for $want"
+            exit 1
+          fi
+          libraries="$(otool -L "$bin" | tail -n +2 | awk '{print $1}')"
+          echo "$libraries"
+          foreign="$(grep -v -E '^(/usr/lib/|/System/Library/)' <<<"$libraries" || true)"
+          if [ -n "$foreign" ]; then
+            echo "::error::$TARGET: the binary loads a library that is not part of macOS: $foreign"
+            exit 1
+          fi
+
+      # What the limit of this target is set from: see `minutes` in the
+      # gate's table.
+      - name: Say how long the build took
+        env:
+          MINUTES: ${{ matrix.minutes }}
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          {
+            echo "### $TARGET"
+            echo
+            echo "- cargo build took $BUILD_SECONDS seconds"
+            echo "- the job took $((now - JOB_STARTED)) seconds up to here"
+            echo "- the limit of this job is $MINUTES minutes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The toolchain is pinned by rust-toolchain.toml and the crates by
+      # Cargo.lock. Three things are not: the runner image, the C compiler
+      # on it, and protoc, which comes from apt or Homebrew in the version
+      # they have that day and which writes code that is compiled into the
+      # binary. So what this binary was built with is written down. On a
+      # tag it goes into the notes of the draft release.
+      - name: Record what it was built with
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          mkdir -p built-with
+          {
+            echo "$TARGET"
+            echo "  runner: $RUNNER_LABEL, image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "  $(rustc --version)"
+            echo "  $(cargo --version)"
+            echo "  protoc: $(protoc --version)"
+            case "$TARGET" in
+              *-linux-musl) echo "  C compiler: musl-gcc, $(musl-gcc --version | sed -n 1p)" ;;
+              *-apple-darwin) echo "  C compiler: $(cc --version | sed -n 1p)" ;;
+            esac
+          } > "built-with/$TARGET.txt"
+          cat "built-with/$TARGET.txt"
+          {
+            echo '```'
+            cat "built-with/$TARGET.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (v7.0.2)
+        with:
+          name: built-with-${{ matrix.target }}
+          path: built-with/${{ matrix.target }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Name the file for its platform
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp "target/$TARGET/release/handoff" "dist/handoff-$TARGET"
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (v7.0.2)
+        with:
+          name: handoff-${{ matrix.target }}
+          path: dist/handoff-${{ matrix.target }}
+          if-no-files-found: error
+          # A job that is run again replaces what its first run uploaded.
+          overwrite: true
+          retention-days: 7
+
+  # One SHA256SUMS over every binary of this run (section 9: each release
+  # publishes checksums, and both installers refuse a binary that does not
+  # match). The artifact `release-files` holds exactly what a release holds.
+  checksums:
+    name: checksums
+    needs: [gate, build]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Artifacts are not reached with the GITHUB_TOKEN.
+    permissions: {}
+    env:
+      FILES: ${{ needs.gate.outputs.files }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 (v8.0.2)
+        with:
+          pattern: handoff-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          # Names sort by their bytes, as the gate sorted them.
+          export LC_ALL=C
+          ls -l
+          # Exactly the files this run was to build: none missing, none more.
+          found=""
+          for file in *; do
+            found="${found:+$found }$file"
+          done
+          if [ "$found" != "$FILES" ]; then
+            echo "::error::the binaries are '$found', and they were to be '$FILES'"
+            exit 1
+          fi
+          # The format of sha256sum: the hash, two spaces, the file name.
+          # FILES is a list of plain names, so it is split on purpose.
+          # shellcheck disable=SC2086
+          sha256sum $FILES > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (v7.0.2)
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  # Section 9, Install: both installers download the binary for the platform
+  # and refuse one that does not match the checksum they carry for it. In
+  # the repository both are empty and install nothing: neither names a place
+  # to download from, and neither holds a checksum. This job fills them,
+  # from this run's SHA256SUMS and the one address of RELEASE_BASE_URL:
+  #
+  #   npm/release.json   the version, the address and the SHA-256 of each of
+  #                      the four binaries
+  #   install.sh         five lines: the address, and the SHA-256 of each of
+  #                      the four binaries
+  #
+  # It keeps what it made as the artifact `installers`:
+  #
+  #   install.sh                     for the project site
+  #   handoffmd-cli-<version>.tgz    for `npm publish <that file>`
+  #
+  # It publishes neither. The owner does, after the release's files are
+  # served at the address. On a trial the artifact is named
+  # `installers-trial`, and it is not for publishing.
+  #
+  # Nothing is kept before copies filled for 127.0.0.1 were tried on this
+  # runner: each installer downloads this run's Linux binary from a server on
+  # this machine, checks it, and runs it.
+  installers:
+    name: fill the installers
+    needs: [gate, checksums]
+    # The installers hold a checksum for each of the four files.
+    if: needs.gate.outputs.all == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      BASE: ${{ needs.gate.outputs.base }}
+      # npm asks its registry for nothing here. The package has no
+      # dependency, and it is packed and tried from files on this runner.
+      npm_config_offline: "true"
+      npm_config_update_notifier: "false"
+      npm_config_audit: "false"
+      npm_config_fund: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 (v8.0.2)
+        with:
+          name: release-files
+          path: dist
+      - name: Fill both installers
+        run: |
+          set -euo pipefail
+
+          # Fills both installers with the address "$1" and this run's
+          # checksums, checks what it made, and puts it into the folder "$2".
+          fill() {
+            local base="$1" out="$2"
+            local packed inside lines target hash name value blank filled at expected changed
+            mkdir -p "$out"
+            out="$(cd "$out" && pwd)"
+
+            # The npm package. release.json takes the address and the four
+            # checksums, and the package is packed as `npm publish` packs it.
+            node npm/scripts/fill-release.js --download-base "$base" --checksums dist/SHA256SUMS
+            (cd npm && npm pack --ignore-scripts --pack-destination "$out" > /dev/null)
+            packed="$out/handoffmd-cli-$VERSION.tgz"
+            if [ ! -f "$packed" ]; then
+              ls -l "$out"
+              echo "::error::npm pack did not write handoffmd-cli-$VERSION.tgz"
+              exit 1
+            fi
+            # What is inside the packed file is what a person will run, so
+            # that is what is checked: this version, this address, and
+            # exactly the checksums of this run.
+            inside="$(mktemp -d)"
+            tar -xzf "$packed" -C "$inside" package/package.json package/release.json
+            if ! jq -e --arg version "$VERSION" '.version == $version' "$inside/package/package.json" > /dev/null; then
+              echo "::error::the packed npm package is not version $VERSION"
+              exit 1
+            fi
+            if ! jq -e --arg version "$VERSION" --arg base "$base" \
+              '.version == $version and .download_base == $base' "$inside/package/release.json" > /dev/null; then
+              echo "::error::release.json in the packed npm package does not name version $VERSION and the address $base"
+              exit 1
+            fi
+            if ! diff <(jq -r '.sha256 | to_entries | sort_by(.key)[] | .value + "  " + .key' "$inside/package/release.json") dist/SHA256SUMS; then
+              echo "::error::the checksums in the packed npm package are not those of SHA256SUMS"
+              exit 1
+            fi
+            rm -rf "$inside"
+
+            # install.sh. The release fills in five lines, and only those
+            # (section 9, Install): the address, and the SHA-256 of each of
+            # the four binaries. Each of the five lines is in the script
+            # exactly once, and empty.
+            lines="$(mktemp)"
+            printf '%s\t%s\n' RELEASE_BASE_URL "$base" > "$lines"
+            for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+              # Two lines for one file give two hashes here, and that is
+              # refused as no hash is.
+              hash="$(awk -v file="handoff-$target" '$2 == file { print $1 }' dist/SHA256SUMS)"
+              if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "::error::SHA256SUMS of this run does not hold exactly one SHA-256 for handoff-$target"
+                exit 1
+              fi
+              # handoff-x86_64-apple-darwin is the line SHA256_X86_64_APPLE_DARWIN.
+              printf '%s\t%s\n' "SHA256_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')" "$hash" >> "$lines"
+            done
+            cp install.sh "$out/install.sh"
+            expected=""
+            while IFS="$(printf '\t')" read -r name value; do
+              blank="    $name=''"
+              filled="    $name='$value'"
+              # grep ends with status 1 when no line reads so. That is for
+              # the check below to say, not for the shell to stop at.
+              at="$(grep -n -x -F -e "$blank" install.sh | cut -d: -f1 || true)"
+              if ! [[ "$at" =~ ^[0-9]+$ ]]; then
+                rm -f "$out/install.sh"
+                echo "::error::install.sh does not have exactly one line that reads $name='', and the release fills in exactly that line"
+                exit 1
+              fi
+              BLANK="$blank" FILLED="$filled" \
+                awk '$0 == ENVIRON["BLANK"] { print ENVIRON["FILLED"]; next } { print }' "$out/install.sh" > "$out/install.sh.next"
+              mv "$out/install.sh.next" "$out/install.sh"
+              expected="$expected$at: $filled"$'\n'
+            done < "$lines"
+            rm -f "$lines"
+            # What is different in the copy, line by line. It must be those
+            # five lines, each as it was filled in, and nothing else: no
+            # other line changed, and none was added or lost.
+            changed="$(awk '
+              NR == FNR { before[FNR] = $0; last = FNR; next }
+              $0 != before[FNR] { print FNR ": " $0 }
+              END { if (FNR != last) print "the copy has " FNR " lines, and install.sh has " last }
+            ' install.sh "$out/install.sh")"
+            if [ "$changed" != "$(printf '%s' "$expected" | sort -n)" ]; then
+              rm -f "$out/install.sh"
+              echo "::error::filling install.sh did not change exactly its five lines"
+              exit 1
+            fi
+            # A sixth line of that form would be one the release left empty.
+            if grep -q -E "^    [A-Z0-9_]+=''\$" "$out/install.sh"; then
+              rm -f "$out/install.sh"
+              echo "::error::the filled install.sh still has a line for the release to fill in"
+              exit 1
+            fi
+            sh -n "$out/install.sh"
+          }
+          # The next step fills copies for 127.0.0.1 with the same function.
+          declare -f fill > "$RUNNER_TEMP/fill-installers.sh"
+
+          # The package says which version its checksums are for, and that
+          # is its own version. It must be the version that was built.
+          packaged="$(jq -r .version npm/package.json)"
+          if [ "$packaged" != "$VERSION" ]; then
+            echo "::error::npm/package.json is version $packaged, and the binaries are version $VERSION: the two must be the same"
+            exit 1
+          fi
+
+          fill "$BASE" installers
+
+          # `npm publish` runs this check for a folder, as `prepublishOnly`.
+          # It does not run it for a packed file, and a packed file is what
+          # is kept. So the check is run here: release.json is filled in for
+          # this version, with an https address and all four checksums.
+          node npm/scripts/fill-release.js --check
+
+          ls -l installers
+          (cd installers && sha256sum install.sh "handoffmd-cli-$VERSION.tgz")
+
+      # The same two installers, filled for a server on this runner, each
+      # run the way a person runs it. This is not a whole install: the runner
+      # has no hub, so `handoff init` goes as far as its first question to
+      # one. By then the installer has downloaded this run's binary, the
+      # checksum has matched, and the binary has started and opened its
+      # store.
+      - name: Try both installers against a server on this runner
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/fill-installers.sh"
+          # Short names: the path of the socket in a handoff folder has a
+          # limit (section 9, Daemon).
+          work="$RUNNER_TEMP/i"
+          rm -rf "$work"
+          mkdir -p "$work/home" "$work/tmp"
+
+          # Gives a command a pseudo-terminal: `handoff init` runs only at
+          # a terminal (section 9). What the command prints is passed on,
+          # and each <prompt>=<answer> is typed when its prompt shows. The
+          # exit status is the command's, or 124 when it took too long.
+          cat > "$work/terminal.py" <<'PY'
+          import os
+          import pty
+          import select
+          import sys
+          import time
+
+          # terminal.py <seconds> [<prompt>=<answer> ...] -- <command> ...
+          seconds = float(sys.argv[1])
+          split = sys.argv.index("--")
+          answers = [pair.split("=", 1) for pair in sys.argv[2:split]]
+          command = sys.argv[split + 1:]
+
+          child, terminal = pty.fork()
+          if child == 0:
+              os.execvp(command[0], command)
+          end = time.time() + seconds
+          shown = b""
+          status = None
+          while True:
+              if status is None:
+                  done, code = os.waitpid(child, os.WNOHANG)
+                  if done:
+                      status = os.waitstatus_to_exitcode(code)
+              readable, _, _ = select.select([terminal], [], [], 0.2)
+              data = b""
+              if readable:
+                  try:
+                      data = os.read(terminal, 4096)
+                  except OSError:
+                      data = b""
+              if data:
+                  sys.stdout.buffer.write(data)
+                  sys.stdout.buffer.flush()
+                  shown += data
+                  if answers and answers[0][0].encode() in shown:
+                      os.write(terminal, answers.pop(0)[1].encode() + b"\n")
+                      shown = b""
+              elif status is not None:
+                  break
+              if time.time() > end:
+                  os.kill(child, 9)
+                  sys.exit(124)
+          sys.exit(status if status >= 0 else 128 - status)
+          PY
+
+          # This run's five files, the four binaries and SHA256SUMS, served
+          # on this machine and nowhere else.
+          python3 -u -m http.server 0 --bind 127.0.0.1 --directory dist > "$work/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2> /dev/null || true' EXIT
+          port=""
+          tries=0
+          while [ -z "$port" ] && [ "$tries" -lt 300 ]; do
+            sleep 0.1
+            port="$(sed -n 's/^Serving HTTP on 127\.0\.0\.1 port \([0-9][0-9]*\).*/\1/p' "$work/server.log")"
+            tries=$((tries + 1))
+          done
+          if [ -z "$port" ]; then
+            cat "$work/server.log"
+            echo "::error::the server for the release files did not start"
+            exit 1
+          fi
+
+          fill "http://127.0.0.1:$port" "$work/copies"
+
+          # 1. The npm package, as `npx @handoffmd/cli` runs it: the wrapper
+          # downloads the binary, checks it against the checksum inside the
+          # package, and runs it.
+          status=0
+          said="$(cd "$work" && HOME="$work/home" XDG_CACHE_HOME="$work/home/.cache" HANDOFF_HOME="$work/n" \
+            npx --yes "file:$work/copies/handoffmd-cli-$VERSION.tgz" --version)" || status=$?
+          echo "$said"
+          if [ "$status" -ne 0 ] || [ "$said" != "handoff $VERSION" ]; then
+            echo "::error::the filled npm package did not download, check and run the binary: status $status, and it said '$said', not 'handoff $VERSION'"
+            exit 1
+          fi
+
+          # 2. install.sh, piped into sh at a terminal, as its first line
+          # says to run it. The server stands in for a hub that is not one.
+          # The inner shell is the one that expands "$1".
+          status=0
+          # shellcheck disable=SC2016
+          HOME="$work/home" TMPDIR="$work/tmp" HANDOFF_HOME="$work/s" HANDOFF_HUB="http://localhost:$port" \
+            python3 "$work/terminal.py" 120 'Handle: =release-check' 'Device name=' -- \
+            sh -c 'cat "$1" | sh' sh "$work/copies/install.sh" > "$work/install.log" 2>&1 || status=$?
+          tr -d '\r' < "$work/install.log" > "$work/install.txt"
+          cat "$work/install.txt"
+          if ! grep -q -E '^The checksum of handoff-[a-z0-9_-]+ matches\.$' "$work/install.txt"; then
+            echo "::error::the filled install.sh did not download the binary and match its checksum"
+            exit 1
+          fi
+          if ! grep -q -F "Setting up release-check@localhost on http://localhost:$port" "$work/install.txt" \
+            || [ ! -s "$work/s/store.db" ]; then
+            echo "::error::the binary that install.sh downloaded did not start handoff init and open its store"
+            exit 1
+          fi
+          if [ "$status" -ne 1 ]; then
+            echo "::error::install.sh ended with status $status. Without a hub, handoff init ends with status 1, and install.sh with it."
+            exit 1
+          fi
+          if [ -n "$(ls -A "$work/tmp")" ]; then
+            ls -la "$work/tmp"
+            echo "::error::install.sh left something in its temporary folder"
+            exit 1
+          fi
+          echo "Both filled installers downloaded this run's binary from 127.0.0.1, checked it and ran it."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (v7.0.2)
+        with:
+          name: ${{ needs.gate.outputs.release == 'true' && 'installers' || 'installers-trial' }}
+          path: installers/
+          if-no-files-found: error
+          overwrite: true
+
+  # On a version tag only: a DRAFT release with the files attached. The owner
+  # looks at it and publishes it. This job publishes nothing, and it never
+  # touches a release that is already published.
+  #
+  # It needs every job before it. When one of them fails or is skipped, this
+  # one is skipped: no draft is made from a commit whose audit or checks did
+  # not pass, and none whose installers could not be filled and tried.
+  draft-release:
+    name: draft GitHub release
+    needs: [gate, audit, checks, checksums, installers]
+    # The gate lets a tag through in RELEASE_REPOSITORY only. It is said
+    # here once more, where the one job that may write is.
+    if: needs.gate.outputs.release == 'true' && github.repository == 'fouzilali/handoff'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The one job that may write: making a release needs it.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 (v8.0.2)
+        with:
+          name: release-files
+          path: dist
+      - name: Check the files once more
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          # Section 9 names four platforms. A release has all of them, and
+          # no other file: no release holds a Windows binary in v1.
+          count="$(wc -l < SHA256SUMS)"
+          if [ "$count" -ne 4 ]; then
+            echo "::error::SHA256SUMS lists $count files, and a release has 4"
+            exit 1
+          fi
+      # What each of the four binaries was built with: one small file from
+      # each build job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 (v8.0.2)
+        with:
+          pattern: built-with-*
+          path: built-with
+          merge-multiple: true
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          BASE: ${{ needs.gate.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Names sort by their bytes, as everywhere in this workflow.
+          export LC_ALL=C
+          set -- built-with/*.txt
+          if [ "$#" -ne 4 ] || [ ! -f "$1" ]; then
+            ls -l built-with || true
+            echo "::error::a release has 4 records of what its binaries were built with, one for each platform"
+            exit 1
+          fi
+          # The notes of the draft: what it is, where the installers of this
+          # run download from, and what each binary was built with.
+          {
+            echo "Draft made by the release workflow from commit $SHA, in the run $RUN_URL. It holds the handoff binary for the four platforms, macOS and Linux on x86-64 and ARM64, and SHA256SUMS. Windows is not supported in v1, and there is no Windows binary. It is not published: the owner publishes it."
+            echo
+            echo "The installers of that run, its artifact \`installers\`, download from $BASE. They work once these five files are served there."
+            echo
+            echo "What each binary was built with:"
+            echo
+            echo '```'
+            cat "$@"
+            echo '```'
+          } > notes.md
+          cat notes.md
+
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null)"; then
+            if [ "$draft" != true ]; then
+              echo "::error::the release $TAG is already published, and this workflow never changes a published release"
+              exit 1
+            fi
+            # A draft from an earlier run of this tag: its files and its
+            # notes are replaced. The edit changes the notes only, never
+            # whether the release is published. Uploading takes a while,
+            # and the owner may publish the draft meanwhile, so it is
+            # looked at again before its notes are touched.
+            gh release upload "$TAG" dist/* --clobber
+            draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            if [ "$draft" != true ]; then
+              echo "::error::the release $TAG was published while this job replaced its files. Its notes were not changed. Check its files against SHA256SUMS of this run."
+              exit 1
+            fi
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/* \
+              --draft \
+              --verify-tag \
+              --title "handoff $VERSION" \
+              --notes-file notes.md
+          fi
+          gh release view "$TAG" --json isDraft,url,assets --jq '{draft: .isDraft, url: .url, files: [.assets[].name]}'

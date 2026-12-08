@@ -1,0 +1,23 @@
+[package]
+name = "handoff-session"
+description = "handoff.md ratchet sessions on libsignal. Used by the client only, never by the hub."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+handoff-core = { workspace = true }
+
+# libsignal's store traits are declared with async-trait.
+async-trait = { workspace = true }
+libsignal-protocol = { workspace = true }
+# Only the RNG traits libsignal asks for. The bytes come from libsodium.
+rand_core = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

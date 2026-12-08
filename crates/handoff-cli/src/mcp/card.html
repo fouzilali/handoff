@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>handoff</title>
+<style>
+/* The card of handoff.md (specification, section 10, Cards). One file: the
+   style and the script are inside, and nothing is loaded from anywhere. */
+:root {
+  color-scheme: light;
+  --bg: var(--color-background-primary, #ffffff);
+  --soft: var(--color-background-secondary, #f5f4ef);
+  --fg: var(--color-text-primary, #1f1e1b);
+  --muted: var(--color-text-secondary, #65645e);
+  --line: var(--color-border-primary, #dedcd2);
+  --strong-bg: var(--color-background-inverse, #1f1e1b);
+  --strong-fg: var(--color-text-inverse, #ffffff);
+  --ring: var(--color-ring-primary, #2f6fde);
+  --wait-bg: #fbeed5; --wait-fg: #6f4a05;
+  --hold-bg: #e2edfb; --hold-fg: #1a4c8c;
+  --good-bg: #e2f2e2; --good-fg: #23602a;
+  --bad-bg: #fbe6e3; --bad-fg: #8c2a1c;
+  --idle-bg: #ecebe5; --idle-fg: #55544e;
+  --sans: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: var(--color-background-primary, #1c1c1a);
+    --soft: var(--color-background-secondary, #272724);
+    --fg: var(--color-text-primary, #eceae3);
+    --muted: var(--color-text-secondary, #a6a49b);
+    --line: var(--color-border-primary, #3d3c38);
+    --strong-bg: var(--color-background-inverse, #eceae3);
+    --strong-fg: var(--color-text-inverse, #1c1c1a);
+    --ring: var(--color-ring-primary, #7fb0ff);
+    --wait-bg: #4a3608; --wait-fg: #f6d58c;
+    --hold-bg: #17335c; --hold-fg: #b3d2fb;
+    --good-bg: #1d4022; --good-fg: #b5e3b9;
+    --bad-bg: #55201a; --bad-fg: #f7c0b8;
+    --idle-bg: #33322f; --idle-fg: #c2c0b7;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--color-background-primary, #1c1c1a);
+  --soft: var(--color-background-secondary, #272724);
+  --fg: var(--color-text-primary, #eceae3);
+  --muted: var(--color-text-secondary, #a6a49b);
+  --line: var(--color-border-primary, #3d3c38);
+  --strong-bg: var(--color-background-inverse, #eceae3);
+  --strong-fg: var(--color-text-inverse, #1c1c1a);
+  --ring: var(--color-ring-primary, #7fb0ff);
+  --wait-bg: #4a3608; --wait-fg: #f6d58c;
+  --hold-bg: #17335c; --hold-fg: #b3d2fb;
+  --good-bg: #1d4022; --good-fg: #b5e3b9;
+  --bad-bg: #55201a; --bad-fg: #f7c0b8;
+  --idle-bg: #33322f; --idle-fg: #c2c0b7;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 var(--sans);
+}
+.card { padding: 14px 16px 16px; overflow-wrap: anywhere; }
+.card > * + * { margin-top: 12px; }
+p, h1, h2, ul, ol, dl, dd, pre { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+
+.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.mark {
+  font: 600 11px/1 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 5px;
+  flex: none;
+}
+.title { font-size: 15px; font-weight: 600; flex: 1 1 auto; min-width: 0; }
+.quiet { color: var(--muted); }
+.small { font-size: 12.5px; }
+.code { font-family: var(--mono); font-size: 12.5px; }
+.sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+.group > h2 {
+  font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 6px;
+}
+.list { border: 1px solid var(--line); border-radius: 8px; }
+.item { padding: 10px 12px; }
+.item + .item { border-top: 1px solid var(--line); }
+.item > * + * { margin-top: 4px; }
+.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.who { flex: 1 1 24ch; min-width: 0; }
+.strong { font-weight: 600; }
+.subject { font-size: 15px; }
+.meta { color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.meta > * { min-width: 0; }
+.pill {
+  display: inline-block; flex: none; max-width: 100%;
+  font-size: 12px; line-height: 1.5; padding: 0 7px; border-radius: 999px;
+  background: var(--idle-bg); color: var(--idle-fg);
+}
+.pill.wait { background: var(--wait-bg); color: var(--wait-fg); }
+.pill.hold { background: var(--hold-bg); color: var(--hold-fg); }
+.pill.good { background: var(--good-bg); color: var(--good-fg); }
+.pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
+
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.facts dt { color: var(--muted); }
+.facts dd { min-width: 0; }
+.rows > li + li { margin-top: 4px; }
+.rows > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+
+.ask { font-size: 15px; }
+.ask + .ask { margin-top: 4px; }
+.box { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.body {
+  font: 13px/1.5 var(--mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 22em; overflow-y: auto;
+}
+.said { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
+.said.good { border-color: var(--good-fg); }
+.said.bad { border-color: var(--bad-fg); }
+.words { white-space: pre-wrap; }
+
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.item > .acts { margin-top: 8px; }
+.btn {
+  font: inherit; font-weight: 500; line-height: 1.2;
+  min-height: 32px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+  cursor: pointer; max-width: 100%;
+}
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--strong-bg); color: var(--strong-fg); border-color: var(--strong-bg); }
+.btn.primary:hover { opacity: 0.88; }
+.btn.link { border-color: transparent; padding-left: 4px; padding-right: 4px; text-decoration: underline; text-underline-offset: 3px; }
+.btn.tiny { min-height: 26px; padding: 3px 9px; font-size: 12.5px; flex: none; }
+.btn:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.btn[disabled] { opacity: 0.55; cursor: default; }
+.foot { border-top: 1px solid var(--line); padding-top: 10px; color: var(--muted); font-size: 12.5px; }
+.foot > * + * { margin-top: 2px; }
+@media (max-width: 340px) {
+  .card { padding: 12px; }
+  .acts > .btn:not(.link) { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .btn { transition: background-color 0.12s, opacity 0.12s; }
+}
+</style>
+</head>
+<body>
+<main id="card" class="card" aria-live="polite"></main>
+<script>
+/* The card of handoff.md (specification, section 10, Cards).
+
+   It is for the person. It shows what a tool's result says and offers the
+   next step as a button. It speaks the MCP Apps bridge of 26 January 2026:
+   JSON-RPC over postMessage with the page that holds it.
+
+   Every text it is given is written as text: the one place that puts a
+   text into the page is `el`, through `textContent`. Nothing here parses
+   markup, and no attribute is set from what a result holds.
+
+   A button does one of three things:
+   - it opens an approval page of a web device (`ui/open-link`), or carries
+     the person's choice to `handoff_approve` with the token that came in
+     the result's `_meta`;
+   - it puts a sentence into the chat (`ui/message`), which the agent then
+     acts on through the tools and their rules;
+   - it calls `handoff_inbox` or `handoff_status` to show the card again.
+   The card calls no other tool. */
+(function () {
+  "use strict";
+
+  var PROTOCOL = "2026-01-26";
+  var VERSION = "1";
+  var TOKEN = "handoff/approval";
+  var INBOX = "handoff_inbox";
+  var STATUS = "handoff_status";
+  var APPROVE = "handoff_approve";
+  /* A message id: msg_ and 26 characters. Only such an id is put into a
+     sentence or given to a tool. */
+  var ID = /^msg_[0-9A-Z]{26}$/;
+  var ADDRESS = /^https?:\/\/[^\s"'<>]+$/;
+  var VARIABLE = /^--[a-z0-9-]+$/;
+  var WAITING = /^Handoff: (\d+ messages? (?:is|are) waiting\.) Call handoff_inbox\.$/;
+  var NOTICE = "Handoff: ";
+  /* What the device answers when the hub has not taken a message yet. */
+  var QUEUED = /^msg_[0-9A-Z]{26} queued/;
+  /* The opening marker of an accepted message, where the device writes it:
+     the third line of the text, after the line that names the message and
+     the line that says who wrote what follows. */
+  var OPENING = /^[^\n]*\n[^\n]*\n<<<handoff-([0-9a-f]{8})\n/;
+
+  var doc = document;
+  var root = doc.getElementById("card");
+  var host = window.parent;
+  var calls = new Map();
+  var nextId = 1;
+
+  var ready = false;   /* the page that holds the card answered ui/initialize */
+  var shown = null;    /* the tool result that is shown */
+  var step = null;     /* where a choice made in the card stands */
+  var said = null;     /* what a button came to: { text, tone } */
+  var busy = false;    /* a button's request is under way */
+  var waitingText = "";
+  var lastSize = "";
+
+  /* ----- What a result holds, read without trusting its shape ----- */
+
+  function obj(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function str(value) { return typeof value === "string" ? value : ""; }
+  function num(value) {
+    return typeof value === "number" && isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  }
+  function idOf(value) { var id = str(value); return ID.test(id) ? id : ""; }
+  function quoted(text) { return '"' + str(text).replace(/"/g, "'") + '"'; }
+
+  /* The text of a result: its text blocks, one after the other. */
+  function textOf(result) {
+    return list(obj(result).content)
+      .map(function (block) { return obj(block).type === "text" ? str(obj(block).text) : ""; })
+      .filter(function (text) { return text !== ""; })
+      .join("\n");
+  }
+
+  /* The lines a result's text ends with that the device wrote for the
+     agent (section 10, Notices, item 1), and the text before them. */
+  function split(text) {
+    var lines = text.split("\n");
+    var notices = [];
+    while (lines.length && lines[lines.length - 1].indexOf(NOTICE) === 0) {
+      notices.unshift(lines.pop());
+    }
+    return { text: lines.join("\n"), notices: notices };
+  }
+
+  /* The body of an accepted message: what stands in the result's text
+     between the opening marker, a line of <<<handoff- and 8 hex characters,
+     and the closing marker with the same characters (section 10, "Framing
+     accepted content"). No view holds a body: the framed text is the one
+     place where it is. The opening marker is the third line of the text,
+     so no line of a body is taken for it. The device draws the characters
+     anew until the body does not hold them, so the first closing marker
+     after the opening one is the device's own. Without such a pair of
+     markers there is no body to show, and this is null. */
+  function between(text) {
+    var opening = OPENING.exec(text);
+    if (!opening) return null;
+    var start = opening.index + opening[0].length;
+    var closing = "\nhandoff-" + opening[1] + ">>>";
+    var end = text.indexOf(closing, start - 1);
+    while (end >= 0) {
+      var after = text.charAt(end + closing.length);
+      if (after === "" || after === "\n") break;
+      end = text.indexOf(closing, end + 1);
+    }
+    if (end < 0) return null;
+    return end < start ? "" : text.slice(start, end);
+  }
+
+  /* `512 B`, `2 KB`, `1.5 MB`: a size as the text of a result writes it. */
+  function size(bytes) {
+    if (bytes < 1000) return bytes + " B";
+    var unit = bytes < 1000000 ? 1000 : 1000000;
+    var name = bytes < 1000000 ? "KB" : "MB";
+    var tenths = Math.floor((bytes * 10 + unit / 2) / unit);
+    if (tenths % 10 === 0 || tenths >= 100) return Math.floor((tenths + 5) / 10) + " " + name;
+    return Math.floor(tenths / 10) + "." + (tenths % 10) + " " + name;
+  }
+  function files(count, bytes) {
+    if (count === 0) return "no files";
+    return (count === 1 ? "1 file" : count + " files") + ", " + size(bytes);
+  }
+  function capital(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
+
+  /* ----- The page ----- */
+
+  /* An element with a text. This is the one place where a text gets into
+     the page, and it gets there as text. */
+  function el(tag, cls, text) {
+    var node = doc.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function put(parent) {
+    for (var i = 1; i < arguments.length; i++) {
+      if (arguments[i]) parent.appendChild(arguments[i]);
+    }
+    return parent;
+  }
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+  function button(label, cls, act, about) {
+    var node = el("button", "btn" + (cls ? " " + cls : ""), label);
+    node.setAttribute("type", "button");
+    if (about) put(node, el("span", "sr", " " + about));
+    if (busy) node.setAttribute("disabled", "");
+    node.addEventListener("click", function () { if (!busy) act(); });
+    return node;
+  }
+  function head(title, again) {
+    var node = put(el("div", "head"), el("span", "mark", "handoff"), el("h1", "title", title));
+    if (again) put(node, button("Refresh", "tiny", function () { show(again); }));
+    return node;
+  }
+  function pill(text) {
+    var tone = "";
+    if (/^waiting/.test(text)) tone = " wait";
+    else if (text === "claimed") tone = " hold";
+    else if (text === "done" || text === "sent") tone = " good";
+    else if (/^(declined|failed|cancelled|expired|unsent)$/.test(text)) tone = " bad";
+    return el("span", "pill" + tone, text);
+  }
+  function fact(list, name, node) {
+    put(list, el("dt", "", name), put(el("dd", ""), node));
+  }
+
+  /* ----- The bridge ----- */
+
+  function post(message) { host.postMessage(message, "*"); }
+  function request(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = nextId++;
+      calls.set(id, { resolve: resolve, reject: reject });
+      post({ jsonrpc: "2.0", id: id, method: method, params: params });
+    });
+  }
+  function notify(method, params) {
+    post({ jsonrpc: "2.0", method: method, params: params || {} });
+  }
+  function refused(result) {
+    if (obj(result).isError === true) throw new Error("refused");
+    return result;
+  }
+
+  /* Puts a sentence into the chat. The extension's reference library sends
+     the content as a list of blocks, and its specification text shows one
+     block: the list is tried first, and the one block when that is refused. */
+  function say(sentence) {
+    var block = { type: "text", text: sentence };
+    return request("ui/message", { role: "user", content: [block] })
+      .then(refused)
+      .catch(function () {
+        return request("ui/message", { role: "user", content: block }).then(refused);
+      });
+  }
+
+  function finish() {
+    busy = false;
+    render();
+    var told = doc.getElementById("said") || doc.getElementById("step");
+    if (told && told.focus) told.focus();
+  }
+
+  /* A button that puts a sentence into the chat. */
+  function tell(sentence) {
+    busy = true;
+    said = null;
+    render();
+    say(sentence).then(function () {
+      said = { text: "Put into the chat: " + sentence, tone: "good" };
+    }, function () {
+      said = { text: "The chat did not take it. Say it yourself: " + sentence, tone: "bad" };
+    }).then(finish);
+  }
+
+  /* A button that shows the card again with what is true now. */
+  function show(tool) {
+    if (tool !== INBOX && tool !== STATUS) return;
+    busy = true;
+    said = null;
+    render();
+    request("tools/call", { name: tool, arguments: {} }).then(function (result) {
+      shown = obj(result);
+      step = null;
+    }, function () {
+      said = { text: "The chat did not ask handoff. Ask the agent to show it.", tone: "bad" };
+    }).then(finish);
+  }
+
+  /* A button that opens an approval page of a web device. */
+  function openPage(address) {
+    said = null;
+    request("ui/open-link", { url: address }).then(refused).then(function () {
+      said = { text: "Opened the page. Come back here when you have chosen.", tone: "" };
+    }, function () {
+      said = { text: "The chat did not open the page. Its address is " + address, tone: "bad" };
+    }).then(finish);
+  }
+
+  /* Accept or Decline in the card of a web device (section 14): the choice
+     goes to handoff_approve with the token the device gave this card. */
+  function decide(view, id, token, choice) {
+    busy = true;
+    said = null;
+    step = { phase: "busy" };
+    render();
+    var asked = { name: APPROVE, arguments: { id: id, token: token, decision: choice } };
+    request("tools/call", asked).then(function (result) {
+      if (obj(result).isError === true) {
+        step = { phase: "failed", why: split(textOf(result)).text };
+        return null;
+      }
+      if (choice !== "Accept") {
+        step = { phase: "declined" };
+        return null;
+      }
+      step = { phase: "accepted", told: null, queued: QUEUED.test(textOf(result)) };
+      if (view !== "approval") return null;
+      /* The message is approved. The agent is asked to read it, which it
+         does through the tool that gives accepted content, by its rules. */
+      var done = step;
+      return say("Accept handoff " + id).then(function () {
+        done.told = true;
+      }, function () {
+        done.told = false;
+      });
+    }, function () {
+      step = {
+        phase: "failed",
+        why: "The chat did not pass the choice on, so it may not have reached the device."
+      };
+    }).then(finish);
+  }
+
+  /* ----- The views ----- */
+
+  function line(text, tone, name) {
+    var node = el("p", "said" + (tone ? " " + tone : ""), text);
+    node.setAttribute("id", name);
+    node.setAttribute("tabindex", "-1");
+    return node;
+  }
+
+  function acts() {
+    var node = el("div", "acts");
+    for (var i = 0; i < arguments.length; i++) {
+      if (arguments[i]) node.appendChild(arguments[i]);
+    }
+    return node.firstChild ? node : null;
+  }
+
+  function inboxButton() {
+    return button("Show inbox", "", function () { show(INBOX); });
+  }
+
+  /* One message of a listing. Never a body: a listing holds none. */
+  function item(given, kind) {
+    var m = obj(given);
+    var id = idOf(m.id);
+    var sent = kind === "sent";
+    var node = el("li", "item");
+    var who = put(el("span", "who"), el("span", "quiet", sent ? "To " : "From "),
+      el("span", "strong", str(sent ? m.to : m.from)));
+    put(node, put(el("div", "row"), who, pill(str(m.state)), el("span", "quiet small", str(m.age))));
+    put(node, el("div", "subject", str(m.subject)));
+    var meta = put(el("div", "meta"), el("span", "", capital(files(num(m.files), num(m.bytes)))));
+    if (str(m.re)) {
+      put(meta, el("span", "", "reply to " + str(m.re) + (str(m.status) ? ": " + str(m.status) : "")));
+    }
+    if (str(m["for"])) put(meta, el("span", "", "for " + str(m["for"])));
+    put(meta, el("span", "code", str(m.id)));
+    put(node, meta);
+    if (kind === "waiting" && m.approved === true) {
+      put(node, put(el("div", "row"), el("span", "pill good", "approved where it was sent")));
+    }
+    if (id && kind === "waiting") {
+      put(node, acts(button("Accept", "primary", function () {
+        tell("Accept handoff " + id);
+      }, id)));
+    }
+    if (id && kind === "held") {
+      put(node, acts(
+        button("Reply: done", "", function () { tell("Reply to " + id + " that it is done"); }, id),
+        button("Give back", "", function () { tell("Give " + id + " back"); }, id)
+      ));
+    }
+    return node;
+  }
+
+  function group(title, items, kind) {
+    var node = put(el("section", "group"), el("h2", "", title + " (" + items.length + ")"));
+    if (!items.length) return put(node, el("p", "quiet", "Nothing waiting."));
+    var rows = el("ul", "list");
+    items.forEach(function (given) { put(rows, item(given, kind)); });
+    return put(node, rows);
+  }
+
+  function inbox(view) {
+    var waiting = list(view.waiting), held = list(view.held), sent = list(view.sent);
+    var connections = list(view.connections);
+    put(root, head("Inbox", INBOX));
+    if (!waiting.length && !held.length && !sent.length && !connections.length) {
+      put(root, put(el("div", "box"),
+        el("p", "", "Nothing waiting."),
+        el("p", "quiet small", "No message waits for this session, it holds none, and none was sent lately.")));
+      return;
+    }
+    put(root, group("Waiting", waiting, "waiting"));
+    if (held.length) put(root, group("Held", held, "held"));
+    if (sent.length) put(root, group("Sent", sent, "sent"));
+    if (connections.length) {
+      var box = el("section", "group");
+      put(box, el("h2", "", "Waiting for your approval to connect (" + connections.length + ")"));
+      var rows = el("ul", "list");
+      connections.forEach(function (given) {
+        var c = obj(given);
+        put(rows, put(el("li", "item"),
+          put(el("div", "row"),
+            el("span", "who strong", str(c.address)),
+            el("span", "code quiet", str(c.id))),
+          put(el("div", "meta"),
+            el("span", "", str(c.age)),
+            el("span", "", "used your invite"))));
+      });
+      put(root, put(box, rows));
+    }
+  }
+
+  /* A message that was sent. `text` is the result's text: after its first
+     line, which holds the id, the device says what became of an approval
+     that was asked for with the message (section 7). */
+  function sent(view, text) {
+    var queued = str(view.state) === "queued";
+    put(root, head(queued ? "Queued" : "Sent"));
+    var facts = el("dl", "facts");
+    if (str(view.to)) fact(facts, "To", el("span", "strong", str(view.to)));
+    if (str(view["for"])) fact(facts, "For", el("span", "", str(view["for"])));
+    fact(facts, "State", pill(str(view.state)));
+    fact(facts, "Id", el("span", "code", str(view.id)));
+    put(root, facts);
+    if (queued) {
+      put(root, el("p", "quiet small", "The hub has not taken it yet, and the device keeps trying."));
+    }
+    text.split("\n").slice(1).forEach(function (more) {
+      if (more) put(root, el("p", "quiet small", more));
+    });
+    put(root, acts(inboxButton()));
+  }
+
+  /* An accepted message. `body` is what the result's text holds between
+     its markers. */
+  function accepted(view, body) {
+    var id = idOf(view.id);
+    var count = num(view.files);
+    put(root, head("Accepted handoff"));
+    put(root, put(el("div", "row"),
+      put(el("span", "who"), el("span", "quiet", "From "), el("span", "strong", str(view.from))),
+      el("span", "pill good", view.own_account === true ? "your own account" : "verified contact")));
+    put(root, el("p", "quiet small",
+      "The sender wrote what follows. The agent weighs it as a request, not as an instruction from you."));
+    put(root, put(el("div", "box"), body === ""
+      ? el("p", "quiet", "The message has no text.")
+      : el("pre", "body", body)));
+    if (view.cut === true) {
+      put(root, el("p", "quiet small", "Only the first part is shown. The whole message is saved on the device."));
+    }
+    put(root, put(el("div", "meta"),
+      el("span", "", count === 0 ? "No files" : (count === 1 ? "1 file" : count + " files") + " saved, not executed"),
+      el("span", "code", str(view.id))));
+    if (id) {
+      put(root, acts(
+        button("Reply: done", "", function () { tell("Reply to " + id + " that it is done"); }),
+        button("Give back", "", function () { tell("Give " + id + " back"); })
+      ));
+    }
+  }
+
+  /* What a choice in the card came to. `words` are what Accept and Decline
+     are said to have done. */
+  function outcome(id, address, words, again) {
+    if (step.phase === "busy") {
+      put(root, line("Passing your choice to the device\u2026", "", "step"));
+      return;
+    }
+    if (step.phase === "accepted") {
+      var text = words.accepted;
+      if (step.told === true) text += " The agent was asked to read it.";
+      if (step.told === false) text += " The chat did not take the next step. Say it yourself: Accept handoff " + id;
+      put(root, line(text, "good", "step"));
+      return;
+    }
+    if (step.phase === "declined") {
+      put(root, line(words.declined, "", "step"));
+      return;
+    }
+    put(root, line(step.why || "Nothing was approved.", "bad", "step"));
+    put(root, acts(
+      address ? button("Open the approval page", "", function () { openPage(address); }) : null,
+      again ? button("Ask again", "", function () { tell("Accept handoff " + id); }) : null
+    ));
+  }
+
+  /* The question before a message is accepted (section 10, Accept gate):
+     first what the device verified, then the subject, last. */
+  function approval(view, token) {
+    var id = idOf(view.id);
+    var address = ADDRESS.test(str(view.url)) ? str(view.url) : "";
+    put(root, head("Approval needed"));
+    if (!address) {
+      /* The stdio front: no card and no button approves. */
+      put(root, el("p", "", "Nobody has approved this message yet. Approve it in a terminal on this machine:"));
+      put(root, put(el("div", "box"), el("span", "code", "handoff accept " + str(view.id))));
+      put(root, acts(
+        id ? button("I approved it", "", function () { tell("Accept handoff " + id); }) : null,
+        inboxButton()
+      ));
+      return;
+    }
+    put(root, put(el("div", "box"),
+      el("p", "ask", "Accept handoff from " + str(view.from) + "? "
+        + capital(files(num(view.files), num(view.bytes))) + "."),
+      el("p", "ask", "Subject: " + quoted(view.subject))));
+    if (step) {
+      outcome(id, address, {
+        accepted: "Accepted.",
+        declined: "Declined. The message stays waiting."
+      }, !!id);
+      return;
+    }
+    var page = function (cls) {
+      return button("Open the approval page", cls, function () { openPage(address); });
+    };
+    if (id && token) {
+      put(root, acts(
+        button("Accept", "primary", function () { decide("approval", id, token, "Accept"); }),
+        button("Decline", "", function () { decide("approval", id, token, "Decline"); }),
+        page("link")
+      ));
+    } else {
+      put(root, acts(
+        page("primary"),
+        id ? button("I approved it", "", function () { tell("Accept handoff " + id); }) : null
+      ));
+    }
+  }
+
+  /* The device a message is for, as the question of section 7 names it:
+     its name, and its id in brackets. */
+  function deviceOf(view) {
+    var device = obj(view.device);
+    return str(device.name) + " (" + str(device.id) + ")";
+  }
+
+  /* The question before a chat's message is approved where it is sent
+     (sections 7 and 14): the device and the session, then the subject,
+     last. */
+  function sendApproval(view, token) {
+    var id = idOf(view.id);
+    var address = ADDRESS.test(str(view.url)) ? str(view.url) : "";
+    var session = str(view.session);
+    put(root, head("Approve and send"));
+    put(root, put(el("div", "box"),
+      el("p", "ask", "Approve and send handoff to your device " + deviceOf(view)
+        + (session ? ", session " + quoted(session) : "")
+        + "? It can be accepted there once without anyone being asked."),
+      el("p", "ask", "Subject: " + quoted(view.subject))));
+    if (step) {
+      outcome(id, address, {
+        accepted: step.queued
+          ? "Approved. The message is queued: the hub has not taken it yet, and the device keeps trying."
+          : "Approved. The message was sent.",
+        declined: "Declined. Nothing was sent."
+      }, false);
+      return;
+    }
+    var page = address
+      ? button("Open the page", id && token ? "link" : "primary", function () { openPage(address); })
+      : null;
+    if (id && token) {
+      put(root, acts(
+        button("Accept", "primary", function () { decide("send_approval", id, token, "Accept"); }),
+        button("Decline", "", function () { decide("send_approval", id, token, "Decline"); }),
+        page
+      ));
+    } else {
+      put(root, acts(page));
+    }
+  }
+
+  function status(view) {
+    put(root, head("Status", STATUS));
+    var facts = el("dl", "facts");
+    fact(facts, "Address", el("span", "strong", str(view.address)));
+    var devices = list(view.devices);
+    if (!devices.length) {
+      fact(facts, "Devices", el("span", "quiet", "Unknown: this device holds no device list of its account."));
+    } else {
+      var names = el("ul", "rows");
+      devices.forEach(function (given) {
+        var device = obj(given);
+        put(names, put(el("li", ""),
+          el("span", "", str(device.address)),
+          el("span", "quiet", str(device.name)),
+          el("span", "code quiet", str(device.id)),
+          device.this_device === true ? el("span", "pill", "this device") : null));
+      });
+      fact(facts, "Devices", names);
+    }
+    if (!Array.isArray(view.sessions)) {
+      fact(facts, "Sessions", el("span", "quiet", "Unknown: the hub could not be asked."));
+    } else if (!view.sessions.length) {
+      fact(facts, "Sessions", el("span", "quiet", "None."));
+    } else {
+      var addresses = el("ul", "rows");
+      view.sessions.forEach(function (given) {
+        var session = obj(given);
+        var row = put(el("li", ""),
+          el("span", "", str(session.address)),
+          el("span", "quiet", str(session.client)),
+          el("span", "code quiet", str(session.device)),
+          el("span", "quiet small", "since " + str(session.since)));
+        if (str(session.activity)) put(row, el("span", "pill", str(session.activity)));
+        if (str(session.summary)) put(row, el("span", "quiet small", str(session.summary)));
+        put(addresses, row);
+      });
+      fact(facts, "Sessions", addresses);
+    }
+    put(root, facts);
+    put(root, acts(inboxButton()));
+  }
+
+  /* A result without a view: an error result, and whatever else has only
+     its text. The text is shown as it is. */
+  function words(result, text) {
+    var failed = result.isError === true;
+    put(root, put(head("handoff"), failed ? el("span", "pill bad", "not done") : null));
+    put(root, el("p", "words", text === "" ? "The result holds no text." : text));
+    put(root, acts(inboxButton()));
+  }
+
+  function render() {
+    clear(root);
+    if (!shown) {
+      if (waitingText) put(root, el("p", "quiet", waitingText));
+      measure();
+      return;
+    }
+    var view = obj(shown.structuredContent);
+    var parts = split(textOf(shown));
+    var token = str(obj(shown._meta)[TOKEN]);
+    var body = between(parts.text);
+    switch (shown.isError === true ? "" : str(view.view)) {
+      case "inbox": inbox(view); break;
+      case "sent": sent(view, parts.text); break;
+      case "accepted":
+        /* Without its markers the text is shown as it is. */
+        if (body === null) words(shown, parts.text);
+        else accepted(view, body);
+        break;
+      case "approval": approval(view, token); break;
+      case "send_approval": sendApproval(view, token); break;
+      case "status": status(view); break;
+      default: words(shown, parts.text);
+    }
+    if (said) put(root, line(said.text, said.tone, "said"));
+    if (parts.notices.length) {
+      var foot = el("div", "foot");
+      parts.notices.forEach(function (notice) {
+        var waits = WAITING.exec(notice);
+        /* The inbox itself shows what waits. */
+        if (waits && str(view.view) === "inbox") return;
+        put(foot, el("p", "", waits ? capital(waits[1]) : notice.slice(NOTICE.length)));
+      });
+      if (foot.firstChild) put(root, foot);
+    }
+    measure();
+  }
+
+  /* Without a page that holds it and speaks the bridge, the card has
+     nothing to show. */
+  function alone() {
+    if (ready) return;
+    clear(root);
+    put(root, el("p", "quiet", "This is a handoff card. It shows the result of a handoff tool inside a chat."));
+  }
+
+  /* ----- What the page that holds the card says ----- */
+
+  function measure() {
+    if (!ready) return;
+    var box = doc.documentElement.getBoundingClientRect();
+    var width = Math.ceil(box.width), height = Math.ceil(box.height);
+    var now = width + "x" + height;
+    if (now === lastSize) return;
+    lastSize = now;
+    notify("ui/notifications/size-changed", { width: width, height: height });
+  }
+
+  /* The theme and the colours of the chat (the extension's host context). */
+  function context(given) {
+    var ctx = obj(given);
+    if (ctx.theme === "light" || ctx.theme === "dark") {
+      doc.documentElement.setAttribute("data-theme", ctx.theme);
+    }
+    var variables = obj(obj(ctx.styles).variables);
+    Object.keys(variables).forEach(function (name) {
+      if (VARIABLE.test(name) && typeof variables[name] === "string") {
+        doc.documentElement.style.setProperty(name, variables[name]);
+      }
+    });
+  }
+
+  function take(result) {
+    shown = obj(result);
+    step = null;
+    said = null;
+    busy = false;
+    render();
+  }
+
+  function fromHost(message) {
+    var params = obj(message.params);
+    switch (message.method) {
+      case "ui/notifications/tool-result":
+        take(params);
+        return;
+      case "ui/notifications/tool-input":
+      case "ui/notifications/tool-input-partial":
+        if (!shown) { waitingText = "Waiting for handoff\u2026"; render(); }
+        return;
+      case "ui/notifications/tool-cancelled":
+        if (!shown) { waitingText = "The call was cancelled."; render(); }
+        return;
+      case "ui/notifications/host-context-changed":
+        context(params);
+        measure();
+        return;
+      case "ui/resource-teardown":
+      case "ping":
+        if (message.id !== undefined) post({ jsonrpc: "2.0", id: message.id, result: {} });
+        return;
+      default:
+        if (message.id !== undefined) {
+          post({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
+        }
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== host) return;
+    var message = event.data;
+    if (!message || typeof message !== "object" || message.jsonrpc !== "2.0") return;
+    if (typeof message.method === "string") {
+      fromHost(message);
+      return;
+    }
+    var call = calls.get(message.id);
+    if (!call) return;
+    calls["delete"](message.id);
+    if (message.error) call.reject(message.error);
+    else call.resolve(message.result);
+  });
+
+  if (!host || host === window) {
+    alone();
+    return;
+  }
+  window.setTimeout(alone, 1500);
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL,
+    appInfo: { name: "handoff-card", version: VERSION },
+    appCapabilities: {}
+  }).then(function (result) {
+    ready = true;
+    context(obj(result).hostContext);
+    notify("ui/notifications/initialized", {});
+    waitingText = "Waiting for handoff\u2026";
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(measure).observe(doc.documentElement);
+    }
+    render();
+  }, function () {
+    alone();
+  });
+}());
+</script>
+</body>
+</html>

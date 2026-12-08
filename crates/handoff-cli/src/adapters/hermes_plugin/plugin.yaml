@@ -1,0 +1,7 @@
+name: handoff
+version: "1"
+description: Tells a session that a handoff.md message waits.
+provides_hooks:
+  - on_session_start
+  - on_session_end
+  - on_session_finalize

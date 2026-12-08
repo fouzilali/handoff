@@ -1,0 +1,29 @@
+{
+  "name": "@handoffmd/cli",
+  "version": "0.1.0",
+  "description": "Installs and runs handoff, which sends encrypted Markdown messages between AI agent sessions. This package downloads the handoff binary for the platform, verifies its SHA-256 checksum and runs it.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fouzilali/handoff.git",
+    "directory": "npm"
+  },
+  "bin": {
+    "handoff": "bin/handoff.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "release.json"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "node scripts/fill-release.js --check"
+  }
+}

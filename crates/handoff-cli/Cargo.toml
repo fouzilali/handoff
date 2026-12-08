@@ -1,0 +1,59 @@
+[package]
+name = "handoff-cli"
+description = "The handoff.md client: the `handoff` binary with the CLI, the daemon and the MCP server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "handoff_cli"
+
+[[bin]]
+name = "handoff"
+path = "src/main.rs"
+
+[dependencies]
+handoff-core = { workspace = true }
+handoff-session = { workspace = true }
+
+# The HTTP front of the web device, `handoff web` (section 14).
+axum = { workspace = true }
+clap = { workspace = true }
+futures-util = { workspace = true }
+reqwest = { workspace = true }
+# `transport-streamable-http-server` serves the six tools over Streamable
+# HTTP for the web device (section 14).
+rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
+rpassword = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+toml_edit = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+
+# The operating system's keychain, where the storage key lives on macOS and
+# Windows (section 9). Linux keeps it in device.key.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+keyring = { workspace = true }
+
+# Silences the terminal before the account key is asked for (section 4).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+[dev-dependencies]
+# Runs a command in a pseudo-terminal, so that the approval prompt of
+# `handoff accept` can be tested (section 11, requirement 5).
+portable-pty = { workspace = true }
+# The client side of MCP, for the tests of `handoff mcp` (section 12, stage 4).
+rmcp = { workspace = true, features = ["client"] }
+tempfile = { workspace = true }
+# A clock a test can move, for the 10 minutes of the accept gate (section 10).
+tokio = { workspace = true, features = ["test-util"] }

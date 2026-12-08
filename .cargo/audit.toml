@@ -1,0 +1,46 @@
+# What `cargo audit` holds this workspace to (section 11, requirement 12):
+#
+#   The lockfile is committed, and `cargo audit` is clean at release. Clean
+#   means no vulnerability, no yanked version, and no warning other than
+#   those docs/dependencies.md lists by advisory id, each with the reason it
+#   may stand. A warning that is not on that list stops the release.
+#
+# cargo-audit reads this file by itself when it is run in the root of the
+# repository. So the release workflow (.github/workflows/release.yml, job
+# `audit`) and a person who types `cargo audit` here get the same answer, and
+# this file is the one place the allowed advisories are named.
+#
+# Where the project is developed, the test
+# `req_12_every_warning_the_audit_allows_has_its_reason_in_the_dependency_document`
+# reads this file. It fails when an id here has no row with a reason in
+# docs/dependencies.md, or a row there names an id that is not here. The
+# client's published tree holds this file and that table for the packages
+# its own lockfile names.
+
+[advisories]
+# The warnings that may stand, by advisory id. Each line holds one id and
+# nothing else. Adding one needs its row, with the reason, in
+# docs/dependencies.md. An advisory that reports a vulnerability never
+# belongs here.
+ignore = [
+    "RUSTSEC-2026-0173",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+    "RUSTSEC-2026-0543",
+]
+# Every kind of advisory that is not a vulnerability is reported as a
+# warning, whatever a later cargo-audit would leave out by default.
+informational_warnings = ["unmaintained", "unsound", "notice"]
+
+[output]
+# Every warning that is not ignored above ends the audit with an error, as a
+# vulnerability does. That includes a yanked version.
+deny = ["warnings"]
+# cargo-audit 0.23.0 does not read this table without `quiet`.
+quiet = false
+
+[yanked]
+# Yanked versions are looked for, against the current crates.io index.
+enabled = true
+update_index = true

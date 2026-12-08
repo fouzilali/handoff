@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/handoff-cli", "crates/handoff-core", "crates/handoff-session"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+repository = "https://github.com/fouzilali/handoff"
+# Section 13, Decided: AGPLv3 for the whole repository. The text is in LICENSE.
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+handoff-core = { path = "crates/handoff-core" }
+handoff-session = { path = "crates/handoff-session" }
+
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4.6", features = ["derive"] }
+data-encoding = "2.11"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+keyring = "4.2"
+libsodium-sys-stable = "1.24"
+# Section 6: pinned to one released tag. Upgrading is its own pull request.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.108.7" }
+portable-pty = "0.9"
+rand_core = "0.9"
+reqwest = "0.13"
+# Section 3: the official Rust SDK for MCP. Pinned to the one release whose
+# behaviour was checked for sections 10 and 14. Here only what a server
+# needs: no TLS and no sign-in code comes with it. The client adds the
+# Streamable HTTP server for the web device (section 14).
+rmcp = { version = "=3.11.0", default-features = false, features = ["server"] }
+rpassword = "7.5"
+rustix = { version = "1.1", default-features = false, features = ["std", "termios"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.54", features = ["fs", "io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29"
+# Section 3: reads the TOML configuration files of agent tools (section 9).
+toml_edit = "0.25"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+zeroize = "1.9"
