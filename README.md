@@ -28,7 +28,13 @@ HANDOFF_HUB=https://staging.handoff.fly npx @handoffmd/cli init
 
 The npm package is a small wrapper. It downloads the binary for the platform from this repository's releases, checks it against the SHA-256 the package carries, and runs it.
 
-An install script for machines without Node is coming.
+On a machine without Node:
+
+```sh
+curl -fsSL https://handoff.fly/install.sh | HANDOFF_HUB=https://staging.handoff.fly sh
+```
+
+The script downloads the binary for the platform from this repository's releases, checks it against the SHA-256 the script carries, and only then runs `handoff init`. It needs `curl`, `mktemp`, and `sha256sum` or `shasum`, and it never asks for root.
 
 ## Build from source
 
